@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// ============================================================
+//  AMALY — Firestore Security Rules
+//  أمان عالي: كل مستخدم يشوف بياناته بس
+// ============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── دالة مساعدة: هل الطلب من نفس المستخدم؟ ──
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // ── دالة: هل البيانات آمنة (بدون حقول خطرة)؟ ──
+    function isSafeData() {
+      return !('__proto__' in request.resource.data)
+          && !('constructor' in request.resource.data);
+    }
+
+    // ════════════════════════════════════════════════════════
+    //  USERS — بيانات المستخدمين
+    //  كل مستخدم يقرأ ويكتب ملفه الشخصي بس
+    // ════════════════════════════════════════════════════════
+    match /users/{userId} {
+      allow read:  if isOwner(userId);
+      allow write: if isOwner(userId) && isSafeData();
+
+      // ── نتايج الاختبارات ──
+      match /results/{resultId} {
+        allow read:  if isOwner(userId);
+        allow write: if isOwner(userId) && isSafeData();
+      }
+
+      // ── سجل الاختبارات ──
+      match /history/{historyId} {
+        allow read:  if isOwner(userId);
+        allow write: if isOwner(userId) && isSafeData();
+      }
+    }
+
+    // ── Manual users (بدون Firebase Auth) ──
+    // ملاحظة: المستخدم اليدوي بيتحفظ بـ ID = "manual_01xxxxxxxxx"
+    // مؤقتاً نسمح له بالكتابة — ممكن تحوّله لـ Anonymous Auth بعدين
+    match /users/{userId} {
+      allow write: if userId.matches('manual_.*') && isSafeData();
+      allow read:  if userId.matches('manual_.*');
+    }
+
+    // ════════════════════════════════════════════════════════
+    //  FEEDBACK — الفيدباك
+    //  الكتابة للجميع (حتى غير المسجلين)، القراءة للأدمن بس
+    // ════════════════════════════════════════════════════════
+    match /feedback/{docId} {
+      allow create: if isSafeData()
+                    && request.resource.data.text is string
+                    && request.resource.data.text.size() > 0
+                    && request.resource.data.text.size() <= 2000;
+      allow read:   if false; // الأدمن يقرأ من Console بس
+      allow update, delete: if false;
+    }
+
+    // ── منع أي وصول لأي collection تانية ──
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
